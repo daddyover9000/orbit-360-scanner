@@ -1,0 +1,167 @@
+<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Orbit / Capture</title>
+<style>*{box-sizing:border-box}
+body{font:16px/1.5 system-ui;margin:24px auto;max-width:690px;padding:0 16px;background:#101c26;color:#eff6fa}h1{font-size:40px;letter-spacing:-2px;margin:0}h2{font-size:19px;margin-top:30px}small,p{color:#bad0dc}button,input,a{font:inherit;padding:10px;border:0;border-radius:8px;margin:3px;background:#243949;color:white}button,a{cursor:pointer}input{max-width:90%}button.on{outline:2px solid #ffa974}button.done,#build,a{background:#86efd0;color:#10222c}img,canvas{width:100%;border-radius:12px}canvas{touch-action:none;background:#1b3041}output{display:block;color:#ffc98d;margin:10px}label{display:block}#grid button{min-width:48px}a{display:inline-block}#grid{margin:10px 0}
+</style>
+<h1>Orbit <small> / Live Lab</small></h1>Local silhouette scanner
+<p>Center one saturated matte object on the coded dot sheet. Use white surroundings. Lock landscape, focus, exposure and rear 1× lens.</p>
+Project <input id="project" value="trial" size="12"><button id="openBtn">Open</button>
+<h2>Choose the geometry</h2>
+<select id="kind" style="font-size:16px;padding:12px;max-width:100%"><option value="general">General · preview only</option><option value="block">Known solid block · one shot</option><option value="round">Known solid cylinder · one shot</option></select>
+<div hidden id="known"><p>Start a new project. Use B3 alone, or add A2 for a second angle. Align the block edges to the board or stand the cylinder upright. Use the main rear lens with distortion correction. Never select these modes for an unknown part.</p>
+<label><input type="checkbox" id="confirmed">I know the entire part is this solid, with no holes, bevels or hidden features.</label></div>
+<div><h2>1 &nbsp; Check the printed square</h2><label>Board width (mm) <input type="number" step=".1" id="xx"></label>
+<label>Board height (mm) <input type="number" step=".1" id="yy"></label>
+</div><div id="general"><h2>2 &nbsp; Find the next view</h2>
+<section style="border-radius:16px;background:#162b39;padding:12px;margin-bottom:12px">
+<strong id="progress">Front · back · extra views</strong>
+<div style="position:relative"><video id="feed" muted autoplay playsinline style="width:100%;min-height:80px"></video><div style="position:absolute;inset:13% 19%;border:2px dashed #86efd0;border-radius:42%;pointer-events:none"></div></div>
+<b id="target">Center the part and keep all tags in view</b>
+<output id="hint">Landscape · rear lens · steady hands</output>
+<button id="live" class="done">Start rear camera</button></section>
+<div style="background:#1b3041;border-radius:16px;padding:12px"><canvas id="map" width="560" height="270"></canvas>
+<button id="next" class="done"></button><button id="again">Show batch</button><p id="advice"></p></div>
+<small>Map matches page 1, station 1 at the top. A–D only · lens 300 mm from center horizontally. Aim 25 mm above center. Tap the next shot after checking the saved outline.</small></div>
+<details><summary>All stations · inspect or replace</summary><div id="grid"></div>Manual setups only. E requires the four-view edge trial. M needs a mirror rig. For speckled recesses add T1 above center and T2–9 every 45° from 1 clockwise, 52 mm radius, all 265 mm high.</details>
+<strong id="station"></strong><br>
+<label>Camera <input type="file" id="camera" accept="image/*" capture="environment"></label>
+<label>Gallery <input type="file" id="gallery" accept="image/jpeg,image/png" multiple></label>
+<small>Upload one image per station. Tap Select for the next position.</small>
+<output id="statusText"></output><img id="shot"><button id="remove">Remove selected</button>
+<h2>3 &nbsp; Check scale and outlines</h2>
+<label><input type="checkbox" id="matte"> Matte, opaque, flat board. The bright region follows the exterior. Filled internal gaps are estimates.</label>
+<p>Outer envelope only. Dents, hidden surfaces and underside may be filled. Compare dimensions with calipers before relying on them.</p>
+<button id="build">Build model</button><output id="result"></output>
+<section hidden id="model"><canvas width="640" height="480" id="view"></canvas>Drag to rotate<br><div id="links"></div></section>
+<script>
+const slots=SLOTS, $=s=>document.getElementById(s)
+let id='',selected='D1',done=[]
+function url(a){return '/'+id+'/'+a+location.search}
+async function api(a,body,remove=false){
+ let r=await fetch(url(a)+(remove?'&remove=1':''),body===undefined?{}:{method:'POST',headers:{'X-Orbit':'1'},body})
+ if(!r.ok)throw Error(await r.text());return r
+}
+function select(s){
+ selected=s;$('station').textContent=s+' · '+done.length+' saved'
+ $('grid').replaceChildren(...slots.map(x=>{let b=document.createElement('button');b.textContent=x;b.className=(done.includes(x)?'done ':'')+(s==x?'on':'');b.onclick=()=>select(x);return b}))
+ $('shot').hidden=!done.includes(s)
+ if(done.includes(s))$('shot').src=url(s+'.jpg')+'&v='+Date.now()
+}
+async function refresh(){done=await(await api('list')).json();select(selected);await guide()}
+async function guide(){
+ if($('kind').value!=='general')return
+ let b=$('next'), c=$('map').getContext('2d')
+ b.hidden=true;c.clearRect(0,0,560,270);$('advice').textContent='Planning…'
+ try{
+ let q=await(await api('batch',new URLSearchParams({x:$('xx').value,y:$('yy').value}))).json()
+ report(q);let n=q.shots[0]
+ q.note=n?'Pass '+q.stage+' · remaining '+q.shots.join(' → ')+'. '+(q.stage===3?'Overhead detail. V0 directly above center. Other V shots 56 mm out along the numbered ray. Lens 230 mm above the page. Aim 25 mm above center.':'Take all listed views in this pass. Keep the part fixed.'):'Stop after three passes. Build preview. Local features and fits are unverified.'
+ q.station=n
+ $('advice').textContent=q.note
+ if(!n){c.fillStyle='white';c.font='28px system-ui';c.fillText('Build preview below',140,130);return}
+ b.hidden=false;b.textContent=(q.station?'Select ':'Optional ')+n;b.onclick=()=>select(n)
+ let a=+n.slice(1),vertical=n.startsWith('V'),tilt={D:5,A:20,B:40,C:60}[n[0]]
+ c.font='bold 22px system-ui';c.textAlign='center';c.textBaseline='middle'
+ for(let i=1;i<=12;i++){
+ let t=(i-1)*Math.PI/6,x=138+108*Math.sin(t),y=135-108*Math.cos(t)
+ c.fillStyle=i===a?'#ffb067':done.some(v=>v.slice(1)==i)?'#86efd0':'#395366'
+ c.beginPath();c.arc(x,y,21,0,7);c.fill()
+ c.fillStyle='#101c26';if(i!==a)c.fillStyle='#fff';c.fillText(i,x,y)
+ }
+ c.fillStyle='#86efd0';c.fillRect(115,112,46,46)
+ c.fillStyle='#ffb067';c.font='bold 48px system-ui';c.fillText(n,407,67)
+ c.font='26px system-ui';c.fillStyle='white';c.fillText(vertical?(a?'56 mm out':'Centered'):tilt+'° down',407,132);c.fillText('Lens '+(vertical?230:Math.round(25+300*Math.tan(tilt*Math.PI/180)))+' mm high',407,184)
+ }catch(e){$('advice').textContent=e.message}
+}
+$('again').onclick=guide
+function busy(v){document.querySelectorAll('button,input').forEach(b=>b.disabled=v)}
+$('openBtn').onclick=async()=>{if(!/^[A-Za-z0-9]{1,24}$/.test($('project').value))return alert('Use letters and digits only');id=$('project').value;$('confirmed').checked=false;$('model').hidden=true;$('result').textContent='';await refresh()}
+$('kind').onchange=()=>{let k=$('kind').value==='general';$('confirmed').checked=false;$('known').hidden=k;$('general').hidden=!k;select(k?'D1':'B3');guide();$('model').hidden=true;$('result').textContent=''}
+$('openBtn').click()
+for(let el of ['gallery','camera'])$(el).onchange=async e=>{
+ let start=slots.indexOf(selected),files=[...e.target.files]
+ if(files.length>1){alert('Choose one shot per named station.');return}
+ if(start+files.length>slots.length||files.length>1&&!confirm(files.map((f,i)=>slots[start+i]+' '+f.name).join('\n')))return
+ busy(true);$('model').hidden=true;$('result').textContent=''
+ try{for(let f of files){selected=slots[start++];$('statusText').textContent='Checking '+selected;$('statusText').textContent=await(await api(selected,f)).text()}}
+ catch(err){$('statusText').textContent=selected+' retry · '+err.message+' Previous saved shots retained.'}
+ finally{if($('kind').value!=='general'&&!$('statusText').textContent.includes('retry'))$('statusText').textContent='Inspect the outline. Build now if you know the geometry.';e.target.value='';await refresh();busy(false)}
+}
+$('remove').onclick=async()=>{await api(selected,'',true);$('model').hidden=true;$('result').textContent='';await refresh()}
+$('build').onclick=async()=>{
+ busy(true);$('model').hidden=true;let msg=$('result');msg.textContent='Calibrating and intersecting silhouettes…'
+ try{if(!$('xx').value||!$('yy').value)throw Error("Enter both measured edges");let v=await(await api('build',new URLSearchParams({x:$('xx').value,y:$('yy').value,kind:$('kind').value,confirmed:$('confirmed').checked?'yes':'no',matte:$('matte').checked?'yes':'no'}))).json()
+ msg.textContent='Approx. X × Y × Z  '+v.mm.map(x=>x.toFixed(2)).join(' × ')+' mm · RMS '+v.rms_px.toFixed(2)+' px'+' '+v.warnings.map(t=>t.startsWith('Unverified')&&!done.some(n=>n.startsWith('E'))?'Unverified. Follow the plan above for ordinary shots.':t).join(' ')+(v.stereo.depth_mm?' Estimated local depression '+v.stereo.depth_mm.toFixed(1)+' mm':'')
+ if(v.internal_geometry)msg.textContent+=" "+v.internal_geometry.state
+ if(v.visible_rims&&v.visible_rims.length){msg.textContent+=' Visible entrance estimates (NOT throat): '+v.visible_rims.map(r=>r.rim_spans_mm.map(x=>x.toFixed(2)).join(' × ')+' mm').join('; ')+'.'}
+ if(v.pattern_checks&&Object.keys(v.pattern_checks).length&&!Object.keys(v.aperture_views||{}).length){msg.textContent+=' No corroborated coded-board through-path: hidden openings remain unknown.'}
+ $('links').replaceChildren(...['model.stl','model.glb','report.json'].map(x=>{let a=document.createElement('a');a.href=url(x);a.textContent=x;a.download=x;return a}))
+ preview(new DataView(await(await api('model.stl')).arrayBuffer()),v.mm);$('model').hidden=false
+ }catch(err){msg.textContent=err.message}finally{busy(false)}
+}
+function preview(d,mm){
+ let c=$('view'),g=c.getContext('2d'),a=.5,b=.4,r=350/Math.hypot(...mm)
+ function draw(){let faces=[],ca=Math.cos(a),sa=Math.sin(a),cb=Math.cos(b),sb=Math.sin(b)
+ for(let i=96;i<d.byteLength;i+=50){let f=[],depth=0
+ for(let j=i;j<i+36;j+=12){let x=d.getFloat32(j,true),y=d.getFloat32(j+4,true),z=d.getFloat32(j+8,true)-mm[2]/2,u=x*sa+y*ca
+ f.push([320+r*(x*ca-y*sa),240-r*(z*cb+u*sb)]);depth+=u*cb-z*sb}
+ faces.push([depth,f])}
+ g.clearRect(0,0,640,480)
+ for(let [t,f] of faces.sort((x,y)=>y[0]-x[0])){let [p,q,w]=f;let area=(q[0]-p[0])*(w[1]-p[1])-(q[1]-p[1])*(w[0]-p[0])
+ if(area>=0)continue
+ g.fillStyle=g.strokeStyle='hsl(165 55% '+Math.min(82,35-t*r*.08-area*1.3)+'%)';g.beginPath();g.moveTo(...p);g.lineTo(...q);g.lineTo(...w);g.closePath();g.fill();g.stroke()}
+ g.fillStyle='white';g.fillRect(24,445,10*r,3);g.font='16px system-ui';g.fillText('10 mm',24,435)}
+ c.onpointerdown=e=>c.setPointerCapture(e.pointerId)
+ c.onpointermove=e=>{if(c.hasPointerCapture(e.pointerId)){a+=e.movementX*.012;b+=e.movementY*.012;draw()}};draw()
+}
+let stream=null,token=0
+const cam=$('feed'), tip=$('hint'), meter=$('progress')
+function halt(){
+ token++
+ if(stream)stream.getTracks().forEach(t=>t.stop())
+ stream=null;cam.srcObject=null;$('live').textContent='Start rear camera'
+ for(const e of document.querySelectorAll('input,select,button'))e.disabled=false
+}
+function report(q){
+ let n=q.shots[0],v=n&&n.startsWith('V'),a=v?56:300
+ meter.textContent=done.length+' saved · '+(n?'Pass '+q.stage+' · '+q.shots.join(' → '):'Coverage complete · build preview')
+ $('target').textContent=n?(n==='V0'?'Centered overhead · 230 mm high':n+' · '+a+' mm out · '+({D:51,A:134,B:277,C:545,V:230}[n[0]])+' mm high'):'Check the saved outlines'
+}
+$('live').onclick=async()=>{
+ if(stream){halt();return}
+ let run=++token
+ try{
+ if(!isSecureContext||!navigator.mediaDevices)throw Error('Camera requires HTTPS or localhost. Use USB localhost or Gallery.')
+ if(!$('xx').value||!$('yy').value)throw Error('Enter both printed dimensions first.')
+ let media=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1440},aspectRatio:{ideal:4/3}}})
+ if(token!==run){media.getTracks().forEach(t=>t.stop());return}
+ stream=media;cam.srcObject=stream;await cam.play()
+ $('live').textContent='Pause camera'
+ for(const e of document.querySelectorAll('input,select,button'))if(e!==$('live'))e.disabled=true
+ let c=document.createElement('canvas'),ctx=c.getContext('2d')
+ while(run===token){
+ let q=await(await api('batch',new URLSearchParams({x:$('xx').value,y:$('yy').value}))).json()
+ if(run!==token)return
+ report(q)
+ if(!q.shots.length){tip.textContent='Done. No print certification.';break}
+ select(q.shots[0]);await guide()
+ while(run===token){
+ await new Promise(r=>setTimeout(r,310))
+ if(run!==token)return
+ c.width=cam.videoWidth;c.height=cam.videoHeight;ctx.drawImage(cam,0,0)
+ const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',.96))
+ if(run!==token)return
+ let f=new FormData()
+ for(let [k,v] of Object.entries({x:$('xx').value,y:$('yy').value,slot:q.shots[0],stamp:Date.now(),frame:blob}))f.append(k,v)
+ try{
+ let r=await(await api('frame',f)).json()
+ tip.textContent=r.message+' · '+r.corners+' corners · '+r.rms+' px'
+ if(r.accepted){$('model').hidden=true;$('result').textContent='';await refresh();break}
+ }catch(e){tip.textContent=e.message.slice(0,170)}
+ }
+ }
+ }catch(e){tip.textContent=e.message}
+ finally{if(token===run)halt()}
+}
+window.addEventListener('pagehide',halt)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)halt()})
+</script>
